@@ -44,6 +44,7 @@ jobs:
           done
           # Keep the verified download receipt; these weights are not build inputs.
           rm -rf "$RUNNER_TEMP/models/llm" "$RUNNER_TEMP/models/question-asr" "$RUNNER_TEMP/models/wake-asr" "$RUNNER_TEMP/models/tts"
+          chmod go-rwx demo-runtime/state-SOUL.md demo-runtime/gateway-state-SOUL.md
           PATH="/usr/bin:$PATH" ./scripts/build-ubuntu-demo.sh --assets "$RUNNER_TEMP/materials" --output "$RUNNER_TEMP/build" --no-cache --gpu off
       - name: Verify the rebuilt CLI and panel interruption
         run: |
