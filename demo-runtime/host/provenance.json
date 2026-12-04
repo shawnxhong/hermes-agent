@@ -1,7 +1,7 @@
 {
   "control.py": {
-    "origin": "ops/normalized/host/control.py",
-    "sha256": "ac11f34cd13caacf37d3322952c53d81005934dda3a64bea615fde9804f26fc3"
+    "origin": "Ubuntu demo host controller with interactive reattach and detached PTY support",
+    "sha256": "1d387664611eea5319cab71129947997bb9e665a50cc16914753df6061d78879"
   },
   "aisp_startup.py": {
     "origin": "ops/normalized/host/aisp_startup.py",

@@ -16,9 +16,9 @@ def run(script,*args):
     subprocess.run([sys.executable,str(ROOT/'build'/script),*map(str,args)],check=True)
 
 
-def install_commands(runtime,bin_dir):
+def install_commands(runtime,bin_dir,extra=()):
     bin_dir.mkdir(parents=True,exist_ok=True)
-    for name,kind in [('hermes-box-voice','voice'),('hermes-box-scene','scene'),('hermes-box-runtime','runtime')]:
+    for name,kind in [('hermes-box-voice','voice'),('hermes-box-scene','scene'),('hermes-box-runtime','runtime'),('hermes-panel-feedback','panel'),*extra]:
         target=bin_dir/name
         payload='#!/bin/sh\nexec /usr/bin/python3 '+shlex.quote(str(runtime/'runtime_entry.py'))+' '+kind+' "$@"\n'
         if target.exists() or target.is_symlink():

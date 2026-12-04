@@ -5,6 +5,13 @@ voice/IM product. It starts at tag `20261023.1`, application commit
 `8174860c9fcabb7c88e3a235fb3914fda8e46670` (product baseline
 `docker-20261023.1`). Upstream-style `main` remains unchanged.
 
+## Global panel feedback baseline candidate
+
+The new candidate builds the verified CLI panel event hooks directly in the role
+assembly. The runtime provisions the project-specific desktop reporter, policies
+and reattach-capable voice launcher. See [fresh installation](build/ONLINE_DEPLOY.md)
+and [acceptance, upgrade and rollback](build/PANEL_BASELINE.md).
+
 ## Unified build release — ubuntu-demo-20261111.2
 
 Use [UNIFIED_BUILD.md](build/UNIFIED_BUILD.md) for a single-command build.

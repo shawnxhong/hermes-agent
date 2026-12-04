@@ -28,6 +28,10 @@
         "toolsets.py": {
           "sha256": "fa7c407f7f42edafa72e5ae3b461281d463fadf1e90907567eaa072e9719f60a",
           "source": "demo-runtime/assembly/overlays/cli/toolsets.py"
+        },
+        "hermes_cli/panel_events.py": {
+          "source": "demo-runtime/assembly/overlays/cli/panel_events.py",
+          "sha256": "fbedd6c03275888b36cc1448c091fe3589e3ddad293f99b1af4507b84978a9a4"
         }
       },
       "core_remove": [
@@ -157,7 +161,17 @@
           "source": "demo-runtime/assembly/container/cli/original-play-media.py"
         }
       },
-      "observed_core_files": 11506
+      "observed_core_files": 11506,
+      "core_patches": [
+        {
+          "source": "demo-runtime/assembly/overlays/cli/panel-feedback.patch",
+          "sha256": "784e67320941995423ebd762421559151430694d5d8bdbca8b7495691e0ed28e",
+          "outputs": {
+            "cli.py": "cb340fd07a0dde02c73b0f04d683bb3b764a145119535c04a8d97523e7fb8aba",
+            "tools/tts_tool.py": "98e6e49f4d87bccaf302005f85425c035c2464588698675aa27258405fe0b387"
+          }
+        }
+      ]
     },
     "gateway": {
       "accepted_image_id": "sha256:e46572172c2671c6abe79e77f2773b491da38574e465e22e555bb78d19e8fd88",

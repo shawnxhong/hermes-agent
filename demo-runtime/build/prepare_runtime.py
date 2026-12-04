@@ -67,11 +67,12 @@ def prepare(a):
     for role,service in composition['services'].items():
         service['image']=images.get(role,images['services'])
         service['restart']='no'  # Candidate must not auto-start beside production after reboot.
+    composition['services']['cli']['environment']['HERMES_PANEL_FEEDBACK_DIR'] = '/ipc/panel-feedback'
     for model in ['llm','question-asr','wake-asr','tts']:
         if not (a.models/model).is_dir():raise ValueError('Required model directory missing')
     root.mkdir(parents=True,mode=0o700)
     os.chmod(root,0o700)
-    for path in ['ipc/wake','ipc/asr','ipc/tts','ipc/media','ipc/recording-quiet','work','config/wake','units','host','deployment']:
+    for path in ['ipc/wake','ipc/asr','ipc/tts','ipc/media','ipc/recording-quiet','ipc/panel-feedback','work','config/wake','units','host','deployment']:
         (root/path).mkdir(parents=True,exist_ok=True)
     # Root fan helper drops all capabilities and accesses this directory via its
     # host GID; owner-only permissions prevent even socket cleanup.
@@ -93,12 +94,19 @@ def prepare(a):
     for name in ['control.py','aisp_startup.py']:shutil.copy2(ROOT/'host'/name,root/'deployment'/name)
     for name in ['media-bridge.py','host-play-media.py']:shutil.copy2(ROOT/'host'/name,root/'host'/name)
     shutil.copytree(ROOT/'host/recording-quiet',root/'host/recording-quiet',ignore=shutil.ignore_patterns('__pycache__'))
+    panel_source = ROOT / 'host/panel-feedback'
+    panel_dir = root / 'panel-feedback'
+    panel_dir.mkdir()
+    for name in ('feedback.py', 'rules.py'):
+        shutil.copy2(panel_source / name, panel_dir / name)
+    shutil.copy2(panel_source / 'profiles/default.yaml', root / 'config/panel-feedback.yaml')
     shutil.copy2(ROOT/'build/candidate_ctl.py',root/'candidate_ctl.py')
     write_new(root/'compose.yaml',composition);(root/'compose.env').write_text('')
     write_new(root/'host-bindings.json',host)
     write_new(root/'control.json',{'compose_file':str(root/'compose.yaml'),'env_file':str(root/'compose.env'),'voice_container':a.project+'-voice','goodbye':str(a.resources.resolve()/'lifecycle-audio/goodbye.wav'),'production':False,'overlays':[],'aisp_startup_check':True})
     # User units are generated here but not linked/enabled/started.
     commands={
+      'panel-feedback':['/usr/bin/python3',panel_dir/'feedback.py','daemon'],
       'media':['/usr/bin/python3',root/'host/media-bridge.py','--socket',root/'ipc/media/service.sock','--player',root/'host/host-play-media.py'],
       'quiet':['/usr/bin/python3',root/'host/recording-quiet/server.py','--role','user','--uid',str(os.getuid()),'--socket',root/'ipc/recording-quiet/service.sock','--fan-socket',root/'ipc/recording-quiet/fan.sock','--state',root/'ipc/recording-quiet/volume-state.json','--config',root/'config/wake/config.yaml']}
     units=[]

@@ -18,6 +18,18 @@ def main():
     if args==['--help'] or not args:
         print('hermes-box-voice start|stop|toggle|status; hermes-box-scene switch SCENE; hermes-box-runtime check|status|shutdown');return
     kind,*rest=args
+    if kind=='panel':
+        tool = ROOT/'panel-feedback/feedback.py'
+        os.execv(sys.executable,[sys.executable,str(tool),*rest])
+    if kind in ('hermes', 'raw', 'mode'):
+        if kind == 'mode' and rest == ['voice', '--run']:
+            kind, rest = 'voice', ['start']
+        elif kind == 'raw' and rest[:1] in (['voice'], ['scene'], ['mode'], ['hermes']):
+            os.execv(sys.executable, [sys.executable, str(__file__), *rest])
+        else:
+            os.environ['HERMES_CONTAINER_CONTROL'] = str(ROOT/'control.json')
+            cmd = rest if kind == 'raw' else [kind, *rest]
+            os.execv(sys.executable, [sys.executable, str(ROOT/'deployment/control.py'), *cmd])
     if kind=='runtime':
         if rest not in [['check'],['status'],['shutdown']]:raise ValueError('Unknown runtime action')
         call(ROOT/'candidate_ctl.py','rollback' if rest==['shutdown'] else rest[0]);return
