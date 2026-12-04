@@ -38,16 +38,18 @@ jobs:
       - name: Fetch public inputs and build every role without cache
         run: |
           ./scripts/download-ubuntu-demo-materials.sh --output "$RUNNER_TEMP/materials"
-          PATH="/usr/bin:$PATH" ./scripts/build-ubuntu-demo.sh --assets "$RUNNER_TEMP/materials" --output "$RUNNER_TEMP/build" --no-cache --gpu off
-      - name: Verify the built CLI and pinned models
-        run: |
-          cli=$(jq -er '.checks.roles.cli.image' "$RUNNER_TEMP/build/release.json")
-          docker run --rm --network none --pull never -e HERMES_HOME=/tmp/hermes-smoke -e PYTHONPATH=/opt/hermes/app \
-            -v "$PWD/demo-runtime/host/panel-feedback/image_smoke.py:/tmp/smoke.py:ro" "$cli" python /tmp/smoke.py
           ./scripts/download-ubuntu-demo-models.sh --output "$RUNNER_TEMP/models" --runtime-assets "$RUNNER_TEMP/materials/runtime-assets"
           for model in llm question-asr wake-asr tts; do
             /usr/bin/python3 demo-runtime/build/prepare_assembly.py verify-assets --manifest "demo-runtime/locks/$model.json" --directory "$RUNNER_TEMP/models/$model"
           done
+          # Keep the verified download receipt; these weights are not build inputs.
+          rm -rf "$RUNNER_TEMP/models/llm" "$RUNNER_TEMP/models/question-asr" "$RUNNER_TEMP/models/wake-asr" "$RUNNER_TEMP/models/tts"
+          PATH="/usr/bin:$PATH" ./scripts/build-ubuntu-demo.sh --assets "$RUNNER_TEMP/materials" --output "$RUNNER_TEMP/build" --no-cache --gpu off
+      - name: Verify the rebuilt CLI and panel interruption
+        run: |
+          cli=$(jq -er '.checks.roles.cli.image' "$RUNNER_TEMP/build/release.json")
+          docker run --rm --network none --pull never -e HERMES_HOME=/tmp/hermes-smoke -e PYTHONPATH=/opt/hermes/app \
+            -v "$PWD/demo-runtime/host/panel-feedback/image_smoke.py:/tmp/smoke.py:ro" "$cli" python /tmp/smoke.py
       - name: Save build evidence
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
