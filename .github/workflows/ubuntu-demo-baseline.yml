@@ -1,0 +1,65 @@
+name: Ubuntu demo source baseline
+on:
+  push:
+    branches: ['release/ubuntu-demo-20*', 'release/ubuntu-demo']
+    tags: ['ubuntu-demo-20*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Prepare the hosted build environment
+        run: |
+          # Only unused toolchains on this disposable GitHub-hosted VM.
+          sudo rm -rf /usr/local/lib/android/sdk /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo install -d /etc/docker
+          if [[ -s /etc/docker/daemon.json ]]; then
+            jq '.features["containerd-snapshotter"] = true' /etc/docker/daemon.json > "$RUNNER_TEMP/daemon.json"
+          else
+            echo '{"features":{"containerd-snapshotter":true}}' > "$RUNNER_TEMP/daemon.json"
+          fi
+          sudo install -m 644 "$RUNNER_TEMP/daemon.json" /etc/docker/daemon.json
+          sudo systemctl restart docker
+          sudo apt-get update -qq
+          sudo apt-get install -y python3-yaml patch
+          docker info
+      - name: Test provisioning, policy, upgrade and rollback
+        run: |
+          /usr/bin/python3 -m unittest discover -s demo-runtime/build/tests
+          (cd demo-runtime/host/panel-feedback && /usr/bin/python3 -m unittest test_feedback)
+      - name: Fetch public inputs and build every role without cache
+        run: |
+          ./scripts/download-ubuntu-demo-materials.sh --output "$RUNNER_TEMP/materials"
+          ./scripts/download-ubuntu-demo-models.sh --output "$RUNNER_TEMP/models" --runtime-assets "$RUNNER_TEMP/materials/runtime-assets"
+          for model in llm question-asr wake-asr tts; do
+            /usr/bin/python3 demo-runtime/build/prepare_assembly.py verify-assets --manifest "demo-runtime/locks/$model.json" --directory "$RUNNER_TEMP/models/$model"
+          done
+          # Keep the verified download receipt; these weights are not build inputs.
+          rm -rf "$RUNNER_TEMP/models/llm" "$RUNNER_TEMP/models/question-asr" "$RUNNER_TEMP/models/wake-asr" "$RUNNER_TEMP/models/tts"
+          chmod go-rwx demo-runtime/state-SOUL.md demo-runtime/gateway-state-SOUL.md
+          PATH="/usr/bin:$PATH" ./scripts/build-ubuntu-demo.sh --assets "$RUNNER_TEMP/materials" --output "$RUNNER_TEMP/build" --no-cache --gpu off
+      - name: Verify the rebuilt CLI and panel interruption
+        run: |
+          cli=$(jq -er '.checks.roles.cli.image' "$RUNNER_TEMP/build/release.json")
+          docker run --rm --network none --pull never -e HERMES_HOME=/tmp/hermes-smoke -e PYTHONPATH=/opt/hermes/app \
+            -v "$PWD/demo-runtime/host/panel-feedback/image_smoke.py:/tmp/smoke.py:ro" "$cli" python /tmp/smoke.py
+      - name: Save build evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ubuntu-demo-source-evidence
+          path: |
+            ${{ runner.temp }}/build/release.json
+            ${{ runner.temp }}/build/build-state.json
+            ${{ runner.temp }}/build/*/receipt.json
+            ${{ runner.temp }}/build/*.log
+            ${{ runner.temp }}/build/*/*/build.log
+            ${{ runner.temp }}/models/download-receipt.json

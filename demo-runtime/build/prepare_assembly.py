@@ -33,6 +33,10 @@ def validate_sources(root=ROOT):
                 if hashlib.sha256(source.read_bytes()).hexdigest() != record['sha256']:
                     raise ValueError('Role source checksum mismatch')
                 count += 1
+        for record in role.get('core_patches', []):
+            patch = safe_path(root.parent, record['source'])
+            if hashlib.sha256(patch.read_bytes()).hexdigest() != record['sha256']:
+                raise ValueError('Role patch checksum mismatch')
         for relative in role['core_remove']:
             safe_path(root, relative)
     return count
@@ -59,6 +63,14 @@ def materialize(role, output, root=ROOT):
                 dst = safe_path(stage / folder, name)
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(safe_path(root.parent, record['source']), dst)
+        for record in spec.get('core_patches', []):
+            app = stage / 'app'
+            patch = safe_path(root.parent, record['source'])
+            subprocess.run(['patch', '--batch', '--forward', '--fuzz=0', '-p1', '-i', str(patch.resolve())],
+                           cwd=app, check=True)
+            for name, expected in record['outputs'].items():
+                if hashlib.sha256(safe_path(app, name).read_bytes()).hexdigest() != expected:
+                    raise ValueError('Patched role source checksum mismatch: ' + name)
         (stage / 'ASSEMBLY.json').write_text(json.dumps({'role':role,'reference_image':spec['accepted_image_id'],'git_commit':subprocess.check_output(['git','-C',str(root.parent),'rev-parse','HEAD'],text=True).strip()},indent=2)+'\n')
         # mkdir claims destination exclusively; never replace an existing tree.
         output.mkdir(mode=0o700)

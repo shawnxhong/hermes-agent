@@ -1,0 +1,304 @@
+--- a/cli.py
++++ b/cli.py
+@@ -59,6 +59,7 @@
+     prepare_voice_tts_text,
+ )
+ from agent.interrupt_compat import request_hard_interrupt
++from hermes_cli import panel_events as _panel
+ from hermes_cli.voice_scenes import switching as _scene_switching, generation as _scene_generation
+ from agent.pet import render as pet_render
+ 
+@@ -5730,7 +5731,7 @@
+         # These must exist before any direct chat() call because single-query
+         # mode does not go through run().
+         self._agent_running = False
+-        self._pending_input = queue.Queue()
++        self._pending_input = _panel.InputQueue()
+         self._interrupt_queue = queue.Queue()
+         # Tracks whether the turn that just finished was interrupted via
+         # Ctrl+C. Consumed by _maybe_continue_goal_after_turn so /goal loops
+@@ -15608,6 +15609,8 @@
+ 
+     def _on_tool_start(self, tool_call_id: str, function_name: str, function_args: dict):
+         """Capture local before-state for write-capable tools."""
++        self.__dict__.setdefault("_panel_tools", {})[tool_call_id] = getattr(self, "_panel_turn", None)
++        _panel.change(getattr(self, "_panel_turn", None), add=("tool_running",))
+         try:
+             from agent.display import capture_local_edit_snapshot
+ 
+@@ -15619,6 +15622,10 @@
+ 
+     def _on_tool_complete(self, tool_call_id: str, function_name: str, function_args: dict, function_result: str):
+         """Render file edits with inline diff after write-capable tools complete."""
++        tools = self.__dict__.get("_panel_tools", {})
++        turn = tools.pop(tool_call_id, None)
++        if turn and turn not in list(tools.values()):
++            _panel.change(turn, ("tool_running",))
+         # A top-level delegate_task dispatches in the background and re-enters as
+         # a fresh turn when done. Say so once — no spinner, nothing to poll — so
+         # the idle prompt doesn't read as "nothing happened" (⛓ tracks the work).
+@@ -15908,6 +15915,9 @@
+                 resume_capture()
+             capture_options = {"capture_after": boundary} if boundary is not None else {}
+             self._voice_recorder.start(on_silence_stop=_on_silence, **capture_options)
++            if self._voice_recording:
++                _panel.change(getattr(self, "_panel_capture", None), ("recording",))
++                self._panel_capture = _panel.begin("recording")
+         except Exception:
+             with self._voice_lock:
+                 self._voice_recording = False
+@@ -15997,6 +16007,9 @@
+                 return
+             self._voice_recording = False
+             self._voice_processing = True
++            capture = getattr(self, "_panel_capture", None)
++            self._panel_capture = None
++            capture = _panel.begin("transcribing", capture)
+ 
+         submitted = False
+         transcription_failed = False
+@@ -16066,7 +16079,7 @@
+                 if hasattr(self, '_app') and self._app:
+                     self._app.invalidate()
+                 if not self._voice_route_modal_transcript(transcript):
+-                    self._pending_input.put(_VoiceInputMessage(transcript))
++                    self._pending_input.put_turn(_VoiceInputMessage(transcript), capture)
+                 submitted = True
+             elif result.get("success"):
+                 _cprint(f"{_DIM}No speech detected.{_RST}")
+@@ -16079,6 +16092,7 @@
+             _cprint(f"\n{_DIM}Voice processing error: {e}{_RST}")
+             transcription_failed = wav_path is not None
+         finally:
++            _panel.change(capture, ("transcribing",))
+             with self._voice_lock:
+                 self._voice_processing = False
+             if hasattr(self, '_app') and self._app:
+@@ -16138,9 +16152,11 @@
+         if not self._voice_tts or not text:
+             return
+         self._voice_tts_done.clear()
++        turn = getattr(self, "_panel_turn", None)
++        _panel.audio_start(turn)
+         threading.Thread(
+-            target=self._voice_speak_response,
+-            args=(text, _scene_generation(self)),
++            target=_panel.run_audio,
++            args=(turn, self._voice_speak_response, text, _scene_generation(self), turn),
+             daemon=True,
+         ).start()
+         # Spoken barge-in must work on the whole-file fallback path too. The
+@@ -16154,7 +16170,7 @@
+                 daemon=True,
+             ).start()
+ 
+-    def _voice_speak_response(self, text: str, scene_generation=None):
++    def _voice_speak_response(self, text: str, scene_generation=None, panel_turn=None):
+         """Speak the agent's response aloud using TTS (runs in background thread)."""
+         if scene_generation is None:
+             scene_generation = _scene_generation(self)
+@@ -16222,6 +16238,7 @@
+                 if os.path.isfile(play_path) and os.path.getsize(play_path) > 0:
+                     if _buffer_stop.is_set():
+                         break
++                    _panel.playing(panel_turn)
+                     if play_audio_file(play_path):
+                         _last_playback_ms = time.monotonic() * 1000
+             if _wake_buffer is not None and _last_playback_ms is not None:
+@@ -16378,6 +16395,7 @@
+         """Transcribe a barge-captured interruption and queue it as the next turn."""
+         scene_generation = _scene_generation(self)
+         submitted = False
++        capture = _panel.begin("transcribing")
+         try:
+             from tools.voice_mode import transcribe_recording
+             result = transcribe_recording(wav_path, model=self._voice_stt_model())
+@@ -16411,13 +16429,14 @@
+                     submitted = True
+                     return
+                 if not self._voice_route_modal_transcript(transcript):
+-                    self._pending_input.put(_VoiceInputMessage(transcript))
++                    self._pending_input.put_turn(_VoiceInputMessage(transcript), capture)
+                 submitted = True
+             elif not result.get("success"):
+                 _cprint(f"\n{_DIM}Transcription failed: {result.get('error', 'Unknown error')}{_RST}")
+         except Exception as e:
+             _cprint(f"\n{_DIM}Voice processing error: {e}{_RST}")
+         finally:
++            _panel.change(capture, ("transcribing",))
+             try:
+                 if os.path.isfile(wav_path):
+                     os.unlink(wav_path)
+@@ -18092,9 +18111,10 @@
+                 from hermes_cli.voice_wake_buffer import begin as _begin_wake_buffer
+                 _wake_buffer = _begin_wake_buffer(self, stop_event)
+                 tts_thread = threading.Thread(
+-                    target=stream_tts_to_speaker,
+-                    args=(text_queue, stop_event, self._voice_tts_done),
++                    target=_panel.run_audio,
++                    args=(getattr(self, "_panel_turn", None), stream_tts_to_speaker, text_queue, stop_event, self._voice_tts_done),
+                     kwargs={"display_callback": _tts_display_cb,
++                            "panel_turn": getattr(self, "_panel_turn", None),
+                             "playback_finished_callback": _wake_buffer.complete if _wake_buffer else None},
+                     daemon=True,
+                 )
+@@ -18503,6 +18523,7 @@
+             # Queue final speech (or the remaining summary suffix), after ack /
+             # clarify / approval items. Drain all audio before reopening mic.
+             if use_streaming_tts and text_queue is not None:
++                _panel.audio_start(getattr(self, "_panel_turn", None))
+                 self._enqueue_voice_final_tts(
+                     text_queue,
+                     response,
+@@ -18515,6 +18536,7 @@
+                 if tts_thread is not None:
+                     tts_thread.join(timeout=120)
+                 if tts_thread is not None and not tts_thread.is_alive():
++                    _panel.audio_done(getattr(self, "_panel_turn", None))
+                     _tts_normal_exit = True
+ 
+             response_previewed = result.get("response_previewed", False) if result else False
+@@ -19351,7 +19373,7 @@
+         
+         # State for async operation
+         self._agent_running = False
+-        self._pending_input = queue.Queue()     # For normal input (commands + new queries)
++        self._pending_input = _panel.InputQueue()     # For normal input (commands + new queries)
+         self._interrupt_queue = queue.Queue()   # For messages typed while agent is running
+         # Seeded -q handoff: main() can't put directly into _pending_input
+         # (this reinit would discard it), so the seeded first message rides
+@@ -19731,7 +19753,7 @@
+                                 _effective_mode = "queue"
+                     if _effective_mode == "queue":
+                         # Queue for the next turn instead of interrupting
+-                        self._pending_input.put(payload)
++                        self._pending_input.put_turn(payload)
+                         preview = text if text else f"[{len(images)} image{'s' if len(images) != 1 else ''} attached]"
+                         _cprint(f"  Queued for the next turn: {preview[:80]}{'...' if len(preview) > 80 else ''}")
+                     elif _effective_mode == "interrupt":
+@@ -19784,7 +19806,10 @@
+                     except Exception:
+                         pass
+                 else:
+-                    self._pending_input.put(payload)
++                    if _is_local_dispatch:
++                        self._pending_input.put(payload)
++                    else:
++                        self._pending_input.put_turn(payload)
+                 # History stores real pasted content, not the placeholder, so
+                 # up-arrow recall restores the actual text.
+                 self._inline_pastes(event.app.current_buffer)
+@@ -21982,6 +22007,7 @@
+         # Background thread to process inputs and run agent
+         def process_loop():
+             while not self._should_exit:
++                panel_input_id = None
+                 try:
+                     controller = getattr(self, "_scene_controller", None)
+                     if controller is not None and controller.apply_pending():
+@@ -21989,7 +22015,7 @@
+                         continue
+                     # Check for pending input with timeout
+                     try:
+-                        user_input = self._pending_input.get(timeout=0.1)
++                        user_input, panel_input_id = self._pending_input.get_turn(timeout=0.1)
+                     except queue.Empty:
+                         # Periodic config watcher — auto-reload MCP on mcp_servers change
+                         if not self._agent_running:
+@@ -22154,6 +22180,7 @@
+                     # Regular chat - run agent
+                     if _scene_switching(self):
+                         continue
++                    self._panel_turn = _panel.begin("agent_running", panel_input_id)
+                     self._agent_running = True
+                     self._interactive_turn = True
+                     self._pet_turn_error = False
+@@ -22167,6 +22194,8 @@
+                     try:
+                         _followup_response = self.chat(user_input, images=submit_images or None, voice_input=is_voice_input)
+                     finally:
++                        _panel.change(self._panel_turn, ("agent_running", "tool_running"))
++                        self._panel_turn = None
+                         self._agent_running = False
+                         self._spinner_text = ""
+                         self._tool_start_time = 0.0
+@@ -22273,6 +22302,9 @@
+                         continue
+                     logger.warning("process_loop unhandled error (msg may be lost): %s", e)
+         
++                finally:
++                    _panel.change(panel_input_id, ("queued",))
++
+         # Prepare the real local LLM prefix before input/wake threads can use
+         # the agent. The ready cue therefore follows warmup, without an init
+         # race or a competing first-turn inference request.
+@@ -22280,6 +22312,7 @@
+         from hermes_cli.voice_llm_warmup import warmup_for_cli
+ 
+         warmup_for_cli(self, _load_warmup_config())
++        _panel.start(self)
+ 
+         # Start processing thread
+         process_thread = threading.Thread(target=process_loop, daemon=True)
+--- a/tools/tts_tool.py
++++ b/tools/tts_tool.py
+@@ -4287,7 +4287,8 @@
+     ``tools.voice_mode`` keep working unchanged.
+     """
+ 
+-    def __init__(self, stop_event: threading.Event, *, lookahead: int = 2):
++    def __init__(self, stop_event: threading.Event, *, lookahead: int = 2, panel_turn=None):
++        self._panel_turn = panel_turn
+         self._stop = stop_event
+         self.last_playback_ms = None
+         self._queue: "queue.Queue[object]" = queue.Queue(
+@@ -4408,6 +4409,8 @@
+                     _tts_segment_state(on_state, 'playing')
+                     from tools.playback_control import output_guard
+                     with output_guard(self._stop):
++                        if not self._stop.is_set():
++                            _panel.playing(self._panel_turn)
+                         played = True if self._stop.is_set() else play_audio_file(tmp_path)
+                     if played and not self._stop.is_set():
+                         self.last_playback_ms = time.monotonic() * 1000
+@@ -4426,6 +4429,7 @@
+ 
+ 
+ from tools.playback_control import cancellable_output
++from hermes_cli import panel_events as _panel
+ 
+ 
+ @cancellable_output
+@@ -4436,6 +4440,7 @@
+     display_callback: Optional[Callable[[str], None]] = None,
+     provider: Optional[str] = None,
+     playback_finished_callback=None,
++    panel_turn=None,
+ ):
+     """Consume text deltas from *text_queue*, buffer them into sentences, and
+     speak each sentence the moment it's ready — the conversational path.
+@@ -4474,7 +4479,7 @@
+         # No chunked streamer: per-sentence sync synthesis, pipelined so the
+         # next sentence synthesizes while the current one plays (closed in the
+         # finally block, which flushes anything still queued).
+-        sync_pipeline = _SyncSentencePipeline(stop_event) if streamer is None else None
++        sync_pipeline = _SyncSentencePipeline(stop_event, panel_turn=panel_turn) if streamer is None else None
+ 
+         stream_max_len = 0
+         if streamer is not None:
+@@ -4631,6 +4636,7 @@
+                             _aligned_len = len(_buf) - (len(_buf) % 2)
+                             if _aligned_len >= 2:
+                                 try:
++                                    _panel.playing(panel_turn)
+                                     _current_stream.write(
+                                         _np.frombuffer(
+                                             _buf[:_aligned_len], dtype="<i2"
+@@ -4790,6 +4796,7 @@
+                 # pile up).  Release the handle before playback and cleanup.
+                 tmp.close()
+                 from tools.voice_mode import play_audio_file
++                _panel.playing(panel_turn)
+                 play_audio_file(tmp_path)
+             except Exception as exc:
+                 logger.warning("Temp-file TTS fallback failed: %s", exc)

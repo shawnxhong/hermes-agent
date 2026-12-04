@@ -1,0 +1,10 @@
+version: 2
+rules:
+  - when:
+      service: [starting, unavailable]
+    panel: loading
+  - when:
+      turn_has_any: [recording, transcribing, queued, agent_running, tool_running, reply_pending, reply_playing]
+    panel: working
+    agent: travel
+  - otherwise: ready

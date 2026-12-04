@@ -16,10 +16,19 @@ firmware, drivers, audio routing, panel scripts or existing production commands.
 Allow at least 80 GiB free disk for models, source materials and intermediate
 build layers; more if retaining multiple builds.
 
+Install the EC firmware and panel-agent supplied for the device before starting
+Hermes. The tested combination was EC 7.6 and panel-agent 1.1.0. Check the panel
+from the desktop session with `curl --noproxy '*' -fsS http://127.0.0.1:18765/ai/state`.
+The response must contain `ok: true`, a boolean `loading` and a `working` list.
+Panel-agent 1.1.0 invokes `/home/intel/.local/bin/hermes-box-scene` as user
+`intel`. On that package install the commands as the intel desktop user for
+touch interruption. Other panel versions must invoke the scene command for the
+chosen desktop account. Hermes paths and Compose project names are configurable.
+
 Start with Git (`sudo apt-get install git` if absent), then pin the installer release:
 
 ```sh
-git clone --branch ubuntu-demo-20261112.2 https://github.com/shawnxhong/hermes-agent.git
+git clone --branch release/ubuntu-demo-20261204.1 https://github.com/shawnxhong/hermes-agent.git
 cd hermes-agent
 ```
 
@@ -93,12 +102,17 @@ are refused. Interrupted preparation without a provenance receipt requires a
 new prefix. No services start during installation. The offline prepared check
 allows the user desktop audio sockets to be absent; actual startup checks them.
 
+For a published release replace the candidate branch in the clone command
+above with its immutable release tag. For an existing 1112.2 installation
+follow [the side-by-side cutover](PANEL_BASELINE.md) before installing commands.
+
 After logging in to the target user's desktop:
 
 ```sh
 ~/.local/bin/hermes-box-voice start
-hermes-box-voice stop
+hermes-panel-feedback status
 hermes-box-scene switch travel
+hermes-box-voice stop
 hermes-box-runtime status
 hermes-box-runtime shutdown
 ```

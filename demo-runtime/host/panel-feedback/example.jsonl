@@ -1,0 +1,9 @@
+{"service": "starting", "turns": []}
+{"service": "ready", "turns": []}
+{"service": "ready", "turns": [{"id": "demo", "scene": "travel", "generation": 1, "phases": ["recording"]}]}
+{"service": "ready", "turns": [{"id": "demo", "scene": "travel", "generation": 1, "phases": ["transcribing"]}]}
+{"service": "ready", "turns": [{"id": "demo", "scene": "travel", "generation": 1, "phases": ["agent_running"]}]}
+{"service": "ready", "turns": [{"id": "demo", "scene": "travel", "generation": 1, "phases": ["agent_running", "tool_running"]}]}
+{"service": "ready", "turns": [{"id": "demo", "scene": "travel", "generation": 1, "phases": ["reply_pending"]}]}
+{"service": "ready", "turns": [{"id": "demo", "scene": "travel", "generation": 1, "phases": ["reply_playing"]}]}
+{"service": "ready", "turns": []}

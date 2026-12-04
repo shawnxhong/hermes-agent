@@ -57,7 +57,21 @@ if action=='stop':
         if ready:subprocess.run(['pw-play',c['goodbye']],check=False,timeout=15)
     remove_exited_voice()
     raise SystemExit(0)
-if running():raise SystemExit(scene(['status']))
+if running():
+    if sys.stdin.isatty() and sys.stdout.isatty():
+        project = json.loads(subprocess.check_output(compose + ['config', '--format', 'json']))
+        owned = json.loads(subprocess.check_output(['docker', 'inspect', name]))[0]
+        labels = owned['Config'].get('Labels') or {}
+        if (labels.get('com.docker.compose.project') != project['name']
+                or labels.get('com.docker.compose.service') != 'cli'
+                or labels.get('com.docker.compose.oneoff', '').lower() != 'true'
+                or owned['Image'] != project['services']['cli']['image']):
+            raise SystemExit('Voice container ownership or image mismatch.')
+        if not owned['Config']['Tty']:
+            raise SystemExit('Voice container has no TTY. Stop it when idle and start again.')
+        print('Connecting to Hermes Voice. Ctrl+L redraws. Ctrl+P then Ctrl+Q detaches.', flush=True)
+        os.execvp('docker',['docker','attach','--sig-proxy=false','--detach-keys=ctrl-p,ctrl-q',owned['Id']])
+    raise SystemExit(scene(['status']))
 remove_exited_voice()
 if c.get('production'):
     subprocess.run(compose+['up','-d','asr','tts','mail','home','gateway'],check=True)
@@ -65,5 +79,13 @@ if c.get('aisp_startup_check', False):
     from aisp_startup import await_eos
     await_eos(compose, name)
 cmd=compose+['run','--rm','--name',name]
-if not(sys.stdin.isatty() and sys.stdout.isatty()):cmd+=['-d']
+if not (sys.stdin.isatty() and sys.stdout.isatty()):
+    # Compose checks its own stdin before allocating a TTY, even in detached mode.
+    master, slave = os.openpty()
+    try:
+        result = subprocess.run(cmd + ['-d', '--no-TTY=false', 'cli', 'cli'], stdin=slave)
+    finally:
+        os.close(slave)
+        os.close(master)
+    raise SystemExit(result.returncode)
 cmd+=['cli','cli'];os.execvp(cmd[0],cmd)

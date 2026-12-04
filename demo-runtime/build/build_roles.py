@@ -26,7 +26,11 @@ def build(args):
         shutil.copytree(args.assets,context/'assets',symlinks=True)
         profile='gateway-state' if role=='gateway' else 'state'
         shutil.copytree(ROOT/profile/'skills',context/'skills')
-        shutil.copy2(ROOT/f'{profile}-SOUL.md',context/'SOUL.md')
+        soul = context/'SOUL.md'
+        shutil.copy2(ROOT/f'{profile}-SOUL.md', soul)
+        # This public template is read by the service UID after Docker COPY.
+        # A checkout created with umask 077 may leave the source owner-only.
+        soul.chmod(0o644)
         recipe=f'''FROM {python_receipt['image']} AS python_deps
 FROM {python_receipt['os_image']}
 COPY --from=python_deps /opt/hermes /opt/hermes
